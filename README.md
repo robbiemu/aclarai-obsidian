@@ -3,7 +3,8 @@ Obsidian integration for aclarai, including generated syntheses, topic pages, re
 
 ## Local publisher v1
 
-Install alongside aclarai-contracts v1 with Python 3.11+. The workspace host
+On Python 3.11+ use the client wheelhouse or, once published, install
+`python -m pip install aclarai-obsidian==0.2.0`. The workspace host
 serializes publication in a disposable scratch directory. Keep the private
 state directory outside the scratch directory on the same filesystem. Do not
 sync the journal, which contains note backups and exact pending text.
@@ -25,5 +26,7 @@ would overwrite an independent edit, it stops for manual reconciliation with
 the saved before/after copies. rollback() restores only the exact annotated
 passages. Preserve the external state through the rollback period.
 
-Run `python -m pytest tests` and the sibling host's components/tests suite for
+Run `python -m pytest tests` and the coordinated host's components/tests suite for
 coverage of approval, edit conflict detection and interrupted groups.
+
+The `legacy_blocks`, `index_pages` and `summary_pages` modules support existing services. They do not grant approval to modify a note.
