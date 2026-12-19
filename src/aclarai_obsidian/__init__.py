@@ -185,7 +185,7 @@ class Publisher:
         path = self.state / name
         return json.loads(_read(path)) if path.is_file() else None
 
-    def publish(self, page: Page):
+    def publish(self, page: Page, *, preflight=False):
         """Returns the basename, changed flag and fingerprint of the published bytes."""
         if (
             page.kind not in {"synthesis", "concept", "subject", "topic"}
@@ -220,6 +220,8 @@ class Publisher:
         # Reconcile a crash between replacement and receipt. Never take over a foreign file.
         if before and before not in {old.get("installed"), old.get("intent")}:
             raise Conflict("manual edit to generated reference")
+        if preflight:
+            return
         signature = digest(canonical({k: v for k, v in meta.items() if k != "title"}))
         if before and before == old.get("intent") and signature == old.get("signature"):
             if before != old.get("installed"):
