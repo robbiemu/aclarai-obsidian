@@ -1,5 +1,11 @@
 # aclarai-obsidian changelog
 
+## 0.3.0 · Reviewed folder delivery
+
+- Render canonical generated pages without creating a publisher or recovering a pending edit.
+- Preview an exact folder digest, install only a missing subtree and withdraw unchanged files after verification. Use private state on the same volume and keep other writers idle.
+- Refuse editorial targets within a nested Obsidian vault. Scratch publication and grouped edit recovery remain separate.
+
 ## 0.2.0 · Coordinated beta
 
 - Publish scoped references with stable names and protected body revisions. Preserve the last verified page during upstream holds.

@@ -81,7 +81,7 @@ def paragraphs(path, text):
     if "hindsight-generated" in text:
         return
     title = Path(path).stem
-    front = re.match(r"\A---\r?\n.*?\r?\n---(?:\r?\n|$)", text, re.S)
+    front = re.match(r"\A---\r?\n.*?\r?\n---(?:\r?\n|$)", text, re.DOTALL)
     start = front.end() if front else 0
     revision = digest(text)
     cursor = start
@@ -129,6 +129,45 @@ def _span(current, part):
     return matches[0]
 
 
+def _reference(scope: Scope, page: Page):
+    if (
+        page.kind not in {"synthesis", "concept", "subject", "topic"}
+        or page.origin not in {"stock", "derived"}
+        or not page.id.strip()
+        or not page.body.strip()
+        or re.fullmatch(
+            r"(?is)\s*(?:placeholder|todo|pending|tbd|loading|coming soon|no content)[ .…!]*",
+            page.body,
+        )
+        or not page.citations
+        or any(c.scope != scope for c in page.citations)
+    ):
+        raise Conflict("invalid reference")
+    stem = basename(scope, page)
+    meta = {
+        "id": stem,
+        "title": page.title,
+        "kind": page.kind,
+        "origin": page.origin,
+        "tags": sorted(set(page.tags) | {"hindsight-generated"}),
+        "body_sha256": digest(page.body),
+        "citations": to_dict(page.citations),
+    }
+    text = (
+        "---\n"
+        + "".join(f"{key}: {canonical(value)}\n" for key, value in meta.items())
+        + "---\n\n"
+        + page.body
+    )
+    return stem, meta, text
+
+
+def render(scope: Scope, page: Page) -> tuple[str, bytes]:
+    """Render a verified page exactly as publish would for an empty workspace."""
+    stem, _, text = _reference(scope, page)
+    return stem + ".md", text.encode("utf-8")
+
+
 class Publisher:
     def __init__(self, vault, state, scope):
         self.vault = Path(vault).resolve(strict=True)
@@ -157,6 +196,7 @@ class Publisher:
             or any(p.startswith(".") for p in Path(name).parts)
             or path.resolve() != path
             or not path.is_relative_to(self.vault)
+            or any(os.path.lexists(parent / ".obsidian") for parent in path.parents)
             or path.is_relative_to(self.generated)
             or not path.is_file()
             or path.stat().st_nlink != 1
@@ -187,32 +227,10 @@ class Publisher:
 
     def publish(self, page: Page, *, preflight=False):
         """Returns the basename, changed flag and fingerprint of the published bytes."""
-        if (
-            page.kind not in {"synthesis", "concept", "subject", "topic"}
-            or page.origin not in {"stock", "derived"}
-            or not page.id.strip()
-            or not page.body.strip()
-            or re.fullmatch(
-                r"(?is)\s*(?:placeholder|todo|pending|tbd|loading|coming soon|no content)[ .…!]*",
-                page.body,
-            )
-            or not page.citations
-            or any(c.scope != self.scope for c in page.citations)
-        ):
-            raise Conflict("invalid reference")
-        stem = basename(self.scope, page)
+        stem, meta, text = _reference(self.scope, page)
         path = self.generated / (stem + ".md")
         if self.generated.resolve() != self.generated or path.is_symlink():
             raise Conflict("unsafe destination")
-        meta = {
-            "id": stem,
-            "title": page.title,
-            "kind": page.kind,
-            "origin": page.origin,
-            "tags": sorted(set(page.tags) | {"hindsight-generated"}),
-            "body_sha256": digest(page.body),
-            "citations": to_dict(page.citations),
-        }
         name = stem + ".json"
         old = self._load(name) or {}
         current = _read(path) if path.exists() else None
@@ -227,16 +245,10 @@ class Publisher:
             if before != old.get("installed"):
                 self._save(name, dict(old, installed=before))
             return stem, False, before
-        text = (
-            "---\n"
-            + "".join(f"{key}: {canonical(value)}\n" for key, value in meta.items())
-            + "---\n\n"
-            + page.body
-        )
         after = digest(text)
-        self._save(name, dict(signature=signature, installed=before, intent=after))
+        self._save(name, {"signature": signature, "installed": before, "intent": after})
         atomic_file(self.state, path, text, current)
-        self._save(name, dict(signature=signature, installed=after, intent=after))
+        self._save(name, {"signature": signature, "installed": after, "intent": after})
         return stem, True, after
 
     def _changes(self, group: EditGroup):
