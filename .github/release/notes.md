@@ -1,5 +1,11 @@
 # aclarai-obsidian changelog
 
+## 0.4.0 · Refreshable chat folders
+
+- Render linked transcripts, digests, topic pages and an index. Install or refresh an intact, owned folder with a receipt and atomic directory operations.
+- Preserve reviewed one-time Hindsight delivery. Mark new graph pages with `aclarai-generated` and exclude either generated marker from editing.
+- Pin contracts 0.4.0.
+
 ## 0.3.0 · Reviewed folder delivery
 
 - Render canonical generated pages without creating a publisher or recovering a pending edit.

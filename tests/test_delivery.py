@@ -46,6 +46,23 @@ def setup(tmp_path):
     return vault, RELATIVE, pages, state
 
 
+def test_never_nest_a_delivery_inside_a_refreshable_chat_folder(setup):
+    vault, _, pages, state = setup
+    folder = vault / "aclarai"
+    folder.mkdir()
+    names = {"Index.md", "Chat-" + "a" * 16 + ".md"}
+    for name in names:
+        (folder / name).write_text("Keep me")
+    with pytest.raises(Conflict, match="--folder Hindsight/Generated"):
+        delivery.plan(*setup)
+    alternate = vault, "Hindsight/Generated", pages, state
+    key = delivery.plan(*alternate)["approval"]
+    assert delivery.apply(*alternate, key)["changed"]
+    assert delivery.rollback(vault, alternate[1], state, key)["changed"]
+    assert {p.name for p in folder.iterdir()} == names
+    assert all(p.read_text() == "Keep me" for p in folder.iterdir())
+
+
 @pytest.mark.parametrize("existing", [False, True])
 def test_cycle(setup, existing):
     vault, relative, pages, state = setup

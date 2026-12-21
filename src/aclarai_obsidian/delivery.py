@@ -150,13 +150,13 @@ def _read(folder, name, expected=None):
     return data, before
 
 
-def _move(src, old, dst, new):
-    """POSIX rename can replace an empty directory. Require kernel exclusion."""
+def _move(src, old, dst, new, *, exchange=False):
+    """Use exclusive rename for a new folder or an atomic swap for two owned sets."""
     libc = ctypes.CDLL(None)
     if sys.platform == "darwin":
-        rename, flag = libc.renameatx_np, 4  # RENAME_EXCL
+        rename, flag = libc.renameatx_np, 2 if exchange else 4  # SWAP / EXCL
     elif sys.platform == "linux":
-        rename, flag = libc.renameat2, 1  # RENAME_NOREPLACE
+        rename, flag = libc.renameat2, 2 if exchange else 1  # EXCHANGE / NOREPLACE
     else:
         raise Conflict("exclusive rename unavailable")
     if rename(src, os.fsencode(old), dst, os.fsencode(new), flag):
@@ -299,6 +299,20 @@ def _inspect(stack, vault, relative, pages, state, approval):
         parent = _directory(stack, name, parent)
         identity = _identity(os.fstat(parent))
         _require(identity[0] == state_ids[-1][0])
+        # The legacy default can point inside a refreshable chat collection.
+        # Inspect directory metadata only and keep existing receipts usable.
+        if (
+            not parents
+            and manifest is None
+            and name.casefold() == "aclarai"
+            and _exists(parent, "Index.md")
+            and any(
+                re.fullmatch(r"Chat-[a-f0-9]{16}\.md", n) for n in os.listdir(parent)
+            )
+        ):
+            raise Conflict(
+                "keep chat output separate, use --folder Hindsight/Generated"
+            )
         parents.append(identity)
     suffix = parts[len(parents) :]
     key = digest(

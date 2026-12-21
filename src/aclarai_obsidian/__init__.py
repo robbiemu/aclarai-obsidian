@@ -78,7 +78,9 @@ def atomic_file(state: Path, path: Path, text: str, expected: str | None):
 
 def paragraphs(path, text):
     """Exclude front matter, fenced code, headings, generated files and annotations."""
-    if "hindsight-generated" in text:
+    if any(
+        tag in text.casefold() for tag in ("hindsight-generated", "aclarai-generated")
+    ):
         return
     title = Path(path).stem
     front = re.match(r"\A---\r?\n.*?\r?\n---(?:\r?\n|$)", text, re.DOTALL)
@@ -149,7 +151,14 @@ def _reference(scope: Scope, page: Page):
         "title": page.title,
         "kind": page.kind,
         "origin": page.origin,
-        "tags": sorted(set(page.tags) | {"hindsight-generated"}),
+        "tags": sorted(
+            set(page.tags)
+            | {
+                "hindsight-generated"
+                if scope.provider == "hindsight"
+                else "aclarai-generated"
+            }
+        ),
         "body_sha256": digest(page.body),
         "citations": to_dict(page.citations),
     }
@@ -419,3 +428,8 @@ class Publisher:
             record = self._load(path.name)
             if record["state"] == "applied":
                 yield path.stem[5:], from_dict(EditGroup, record["group"])
+
+
+# These use the same descriptor-based delivery primitives and conflict type.
+from .chat_publication import publish_chats as publish_chats  # noqa: E402
+from .chats import render_chats as render_chats  # noqa: E402
