@@ -1,5 +1,11 @@
 # aclarai-obsidian changelog
 
+## 0.5.0 · A maintained Hindsight folder
+
+- Render an index and linked references in a separate `Aclarai Updates/` folder. Distinct filenames keep a previous one-time delivery addressable.
+- Bind the vault and its Obsidian marker, check staged bytes and previous receipts, and recheck the source before replacing the folder. Keep earlier sets in private state.
+- Stage private writes through verified directory handles. A changed folder or untrusted staging path stops publication.
+
 ## 0.4.1 · Restored higher-tier documentation
 
 - Render summaries, concepts and subjects in the index and connect them to original chat turns. Reject unresolved links and stale citations.

@@ -39,7 +39,7 @@ def _verify_copy(parent, name, record):
         return
     _require(
         all(re.fullmatch(r"[A-Za-z0-9-]+\.md", n) for n in record["files"]),
-        "invalid chat manifest",
+        "invalid generated file manifest",
     )
     try:
         _verify(parent, name, [name], record)
@@ -101,7 +101,18 @@ def publish_library(
     )
 
 
-def _install(vault, state, pages, *, folder, prefix, dry_run):
+def _install(
+    vault,
+    state,
+    pages,
+    *,
+    folder,
+    prefix,
+    dry_run,
+    before_swap=None,
+    existing_only=False,
+    refresh_only=False,
+):
     files = {n: hashlib.sha256(data).hexdigest() for n, data in pages.items()}
     summary = {"pages": len(pages), "changed": False}
     if prefix == "chat":
@@ -124,6 +135,7 @@ def _install(vault, state, pages, *, folder, prefix, dry_run):
         filename = prefix + "-vault-" + digest(str(vault)) + ".json"
         raw = None
         exists = _exists(parent, vault.name)
+        _require(exists or not existing_only, "destination vault is missing")
         if _exists(private, filename):
             _require(exists, "published vault is missing")
             raw = _read(private, filename)[0].decode()
@@ -155,6 +167,7 @@ def _install(vault, state, pages, *, folder, prefix, dry_run):
                     )
                     _verify_copy(private, record["stage"], installed)
                     installed = pending
+        _require(not refresh_only or installed, "approved updates receipt is missing")
         _verify_copy(root, folder, installed)
         if installed and installed["files"] == files:
             return {**summary, "action": "unchanged"}
@@ -172,6 +185,9 @@ def _install(vault, state, pages, *, folder, prefix, dry_run):
         stage = prefix + "-set-" + token_hex(16)
         pending = _prepare(private, stage, pages, files)
         save({"installed": installed, "pending": pending, "stage": stage})
+        if before_swap is not None:
+            before_swap()
+            _verify_copy(private, stage, pending)
         with ExitStack() as check:
             _require(_root(check, vault)[1][-1] == identity)
             _require(_root(check, state)[1] == state_ids)

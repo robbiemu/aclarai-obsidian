@@ -6,10 +6,12 @@ import hashlib
 import json
 import os
 import re
-import tempfile
+import stat
 from collections import defaultdict
+from contextlib import ExitStack
 from difflib import unified_diff
 from pathlib import Path
+from secrets import token_hex
 
 from aclarai_contracts import EditGroup, Page, Passage, Scope, from_dict, to_dict
 
@@ -46,34 +48,47 @@ def _read(path):
 
 def atomic_file(state: Path, path: Path, text: str, expected: str | None):
     """Stage outside the vault, sync, and check for a conflicting save before rename."""
-    stage = state / "stage"
-    stage.mkdir(mode=0o700, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=stage, delete=False) as tmp:
-        staged = Path(tmp.name)
-        tmp.write(text.encode())
-        tmp.flush()
-        os.fsync(tmp.fileno())
-    try:
-        if (
-            path.is_symlink()
-            or (expected is None and path.exists())
-            or (
-                expected is not None and (not path.is_file() or _read(path) != expected)
-            )
-        ):
-            raise Conflict("file changed during operation")
-        if expected is not None:
-            staged.chmod(path.stat().st_mode & 0o777)
-            os.replace(staged, path)
-        else:
-            os.link(staged, path)
-        fd = os.open(path.parent, os.O_RDONLY)
+    from .delivery import _directory, _exists, _private, _require, _root, _safe
+
+    with _safe(), ExitStack() as stack:
+        # Use directory handles for creation *and* commit. A substituted
+        # staging symlink must never receive private bytes, even briefly.
+        private, _ = _root(stack, state.absolute())
+        _private(private)
+        stage = _directory(
+            stack, "stage", private, create=not _exists(private, "stage")
+        )
+        _private(stage)
+        dest, _ = _root(stack, path.absolute().parent)
+        name = ".writing-" + token_hex(16)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(name, flags, 0o600, dir_fd=stage)
         try:
-            os.fsync(fd)
+            with os.fdopen(fd, "wb") as tmp:
+                tmp.write(text.encode())
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                if expected is not None:
+                    read = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                    with os.fdopen(os.open(path.name, read, dir_fd=dest), "rb") as old:
+                        info = os.fstat(old.fileno())
+                        _require(
+                            stat.S_ISREG(info.st_mode)
+                            and info.st_nlink == 1
+                            and old.read() == expected.encode(),
+                            "file changed during operation",
+                        )
+                        os.fchmod(tmp.fileno(), info.st_mode & 0o777)
+            if expected is None:
+                _require(not _exists(dest, path.name), "file changed during operation")
+                os.link(name, path.name, src_dir_fd=stage, dst_dir_fd=dest)
+            else:
+                os.replace(name, path.name, src_dir_fd=stage, dst_dir_fd=dest)
+            os.fsync(dest)
         finally:
-            os.close(fd)
-    finally:
-        staged.unlink(missing_ok=True)
+            if _exists(stage, name):
+                os.unlink(name, dir_fd=stage)
+            os.fsync(stage)
 
 
 def paragraphs(path, text):
@@ -131,7 +146,7 @@ def _span(current, part):
     return matches[0]
 
 
-def _reference(scope: Scope, page: Page):
+def _reference(scope: Scope, page: Page, *, updates=False):
     if (
         page.kind not in {"synthesis", "concept", "subject", "topic"}
         or page.origin not in {"stock", "derived"}
@@ -146,6 +161,8 @@ def _reference(scope: Scope, page: Page):
     ):
         raise Conflict("invalid reference")
     stem = basename(scope, page)
+    if updates:
+        stem = "live-" + stem.removeprefix("ref-")
     meta = {
         "id": stem,
         "title": page.title,
@@ -440,3 +457,6 @@ class Publisher:
 from .chat_publication import publish_chats as publish_chats
 from .chat_publication import publish_library as publish_library
 from .chats import render_chats as render_chats
+from .updates import publish_updates as publish_updates
+from .updates import render_updates as render_updates
+from .updates import update_target as update_target

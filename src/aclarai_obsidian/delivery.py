@@ -33,12 +33,12 @@ def _require(ok, reason="invalid or changed delivery"):
         raise Conflict(reason)
 
 
-def _validate(pages):
+def _validate(pages, *, pattern=_NAME):
     _require(isinstance(pages, Mapping) and pages, "missing generated pages")
     pages = dict(pages)
     scopes = set()
     for name, data in pages.items():
-        _require(type(name) is str and _NAME.fullmatch(name) and type(data) is bytes)
+        _require(type(name) is str and pattern.fullmatch(name) and type(data) is bytes)
         front, sep, body = data.decode("utf-8").partition("\n---\n\n")
         _require(sep and body.strip() and "\0" not in body)
         lines = front.split("\n")

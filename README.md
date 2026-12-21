@@ -4,10 +4,10 @@ This library renders [aclarai](https://github.com/robbiemu/aclarai) conversation
 
 ## Publish a chat collection
 
-The default client includes this package. To use the library directly on Python 3.11+, install from the extracted 0.4.1 kit in a fresh environment.
+The default client includes this package. To use the library directly on Python 3.11+, install from the extracted 0.5.0 kit in a fresh environment.
 
 ```sh
-python -m pip install --no-index --find-links ./wheels aclarai-obsidian==0.4.1
+python -m pip install --no-index --find-links ./wheels aclarai-obsidian==0.5.0
 ```
 
 `render_chats(digests)` returns a map from filenames to UTF-8 bytes. It creates an index, an attributed transcript and digest for each conversation, and pages for shared topics. Each excerpt links back to a turn. The renderer escapes markup and normalizes display whitespace. Keep originals separately for exact formatting.
@@ -42,6 +42,14 @@ finalizes a completed journal or compensates the partial writes. If compensation
 would overwrite an independent edit, it stops for manual reconciliation with
 the saved before/after copies. `rollback()` restores only the exact annotated
 passages. Preserve the external state through the rollback period.
+
+## Keep a Hindsight collection current
+
+The host's `sync` command previews a complete view, records approval for the selected source and destination, and can refresh it in the foreground. Start at **`Aclarai Updates/Aclarai-Updates.md`**. The index groups subjects, topics, concepts and syntheses. Each reference has a `live-` filename, so its links stay separate from the `ref-` files of a one-time delivery.
+
+The host supplies verified, consolidated pages to `render_updates(scope, pages)`. It checks source citations and allowed markup before rendering. `update_target(vault)` identifies the existing physical vault and its `.obsidian` directory. `publish_updates` defaults to a dry run. The host holds a lock, checks the approval and supplies a final verification callback. An unchanged set needs no swap. A missing receipt, manual edit, unexpected file or replaced folder blocks automatic refresh.
+
+Keep the private workspace and vault on one local filesystem. Pause competing writers. A verified empty selection leaves an index. Suspension replaces the intact managed set with a notice. Older copies remain private, including material later withdrawn at the source. Backups and other synchronized copies need their own retention policy.
 
 ## Installing a reviewed Hindsight folder
 

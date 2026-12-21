@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aclarai-obsidian"
-version = "0.4.1"
+version = "0.5.0"
 description = "Publish linked chat notes and reviewed evidence to Markdown and Obsidian vaults."
 readme = "README.md"
 requires-python = ">=3.11"
