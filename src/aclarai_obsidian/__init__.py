@@ -6,10 +6,12 @@ import hashlib
 import json
 import os
 import re
-import tempfile
+import stat
 from collections import defaultdict
+from contextlib import ExitStack
 from difflib import unified_diff
 from pathlib import Path
+from secrets import token_hex
 
 from aclarai_contracts import EditGroup, Page, Passage, Scope, from_dict, to_dict
 
@@ -46,42 +48,57 @@ def _read(path):
 
 def atomic_file(state: Path, path: Path, text: str, expected: str | None):
     """Stage outside the vault, sync, and check for a conflicting save before rename."""
-    stage = state / "stage"
-    stage.mkdir(mode=0o700, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=stage, delete=False) as tmp:
-        staged = Path(tmp.name)
-        tmp.write(text.encode())
-        tmp.flush()
-        os.fsync(tmp.fileno())
-    try:
-        if (
-            path.is_symlink()
-            or (expected is None and path.exists())
-            or (
-                expected is not None and (not path.is_file() or _read(path) != expected)
-            )
-        ):
-            raise Conflict("file changed during operation")
-        if expected is not None:
-            staged.chmod(path.stat().st_mode & 0o777)
-            os.replace(staged, path)
-        else:
-            os.link(staged, path)
-        fd = os.open(path.parent, os.O_RDONLY)
+    from .delivery import _directory, _exists, _private, _require, _root, _safe
+
+    with _safe(), ExitStack() as stack:
+        # Use directory handles for creation *and* commit. A substituted
+        # staging symlink must never receive private bytes, even briefly.
+        private, _ = _root(stack, state.absolute())
+        _private(private)
+        stage = _directory(
+            stack, "stage", private, create=not _exists(private, "stage")
+        )
+        _private(stage)
+        dest, _ = _root(stack, path.absolute().parent)
+        name = ".writing-" + token_hex(16)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(name, flags, 0o600, dir_fd=stage)
         try:
-            os.fsync(fd)
+            with os.fdopen(fd, "wb") as tmp:
+                tmp.write(text.encode())
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                if expected is not None:
+                    read = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                    with os.fdopen(os.open(path.name, read, dir_fd=dest), "rb") as old:
+                        info = os.fstat(old.fileno())
+                        _require(
+                            stat.S_ISREG(info.st_mode)
+                            and info.st_nlink == 1
+                            and old.read() == expected.encode(),
+                            "file changed during operation",
+                        )
+                        os.fchmod(tmp.fileno(), info.st_mode & 0o777)
+            if expected is None:
+                _require(not _exists(dest, path.name), "file changed during operation")
+                os.link(name, path.name, src_dir_fd=stage, dst_dir_fd=dest)
+            else:
+                os.replace(name, path.name, src_dir_fd=stage, dst_dir_fd=dest)
+            os.fsync(dest)
         finally:
-            os.close(fd)
-    finally:
-        staged.unlink(missing_ok=True)
+            if _exists(stage, name):
+                os.unlink(name, dir_fd=stage)
+            os.fsync(stage)
 
 
 def paragraphs(path, text):
     """Exclude front matter, fenced code, headings, generated files and annotations."""
-    if "hindsight-generated" in text:
+    if any(
+        tag in text.casefold() for tag in ("hindsight-generated", "aclarai-generated")
+    ):
         return
     title = Path(path).stem
-    front = re.match(r"\A---\r?\n.*?\r?\n---(?:\r?\n|$)", text, re.S)
+    front = re.match(r"\A---\r?\n.*?\r?\n---(?:\r?\n|$)", text, re.DOTALL)
     start = front.end() if front else 0
     revision = digest(text)
     cursor = start
@@ -129,8 +146,56 @@ def _span(current, part):
     return matches[0]
 
 
+def _reference(scope: Scope, page: Page, *, updates=False):
+    if (
+        page.kind not in {"synthesis", "concept", "subject", "topic"}
+        or page.origin not in {"stock", "derived"}
+        or not page.id.strip()
+        or not page.body.strip()
+        or re.fullmatch(
+            r"(?is)\s*(?:placeholder|todo|pending|tbd|loading|coming soon|no content)[ .…!]*",
+            page.body,
+        )
+        or not page.citations
+        or any(c.scope != scope for c in page.citations)
+    ):
+        raise Conflict("invalid reference")
+    stem = basename(scope, page)
+    if updates:
+        stem = "live-" + stem.removeprefix("ref-")
+    meta = {
+        "id": stem,
+        "title": page.title,
+        "kind": page.kind,
+        "origin": page.origin,
+        "tags": sorted(
+            set(page.tags)
+            | {
+                "hindsight-generated"
+                if scope.provider == "hindsight"
+                else "aclarai-generated"
+            }
+        ),
+        "body_sha256": digest(page.body),
+        "citations": to_dict(page.citations),
+    }
+    text = (
+        "---\n"
+        + "".join(f"{key}: {canonical(value)}\n" for key, value in meta.items())
+        + "---\n\n"
+        + page.body
+    )
+    return stem, meta, text
+
+
+def render(scope: Scope, page: Page) -> tuple[str, bytes]:
+    """Render a verified page exactly as publish would for an empty workspace."""
+    stem, _, text = _reference(scope, page)
+    return stem + ".md", text.encode("utf-8")
+
+
 class Publisher:
-    def __init__(self, vault, state, scope):
+    def __init__(self, vault, state, scope, *, private_references=False):
         self.vault = Path(vault).resolve(strict=True)
         self.state = Path(state).resolve()
         self.scope = scope
@@ -143,10 +208,13 @@ class Publisher:
         self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.vault.stat().st_dev != self.state.stat().st_dev:
             raise Conflict("stage and scratch vault must share one filesystem")
-        self.generated = self.vault / GENERATED
+        self.library = self.vault / GENERATED
+        self.generated = (
+            self.state / "references" if private_references else self.library
+        )
         if self.generated.is_symlink():
             raise Conflict("unsafe generated directory")
-        self.generated.mkdir(exist_ok=True)
+        self.generated.mkdir(mode=0o700, exist_ok=True)
         self.recover()
 
     def _target(self, name):
@@ -157,7 +225,9 @@ class Publisher:
             or any(p.startswith(".") for p in Path(name).parts)
             or path.resolve() != path
             or not path.is_relative_to(self.vault)
+            or any(os.path.lexists(parent / ".obsidian") for parent in path.parents)
             or path.is_relative_to(self.generated)
+            or path.is_relative_to(self.library)
             or not path.is_file()
             or path.stat().st_nlink != 1
         ):
@@ -168,8 +238,10 @@ class Publisher:
         items = []
         for p in sorted(self.vault.rglob("*.md")):
             name = p.relative_to(self.vault)
-            if p.is_relative_to(self.generated) or any(
-                s.startswith(".") for s in name.parts
+            if (
+                p.is_relative_to(self.generated)
+                or p.is_relative_to(self.library)
+                or any(s.startswith(".") for s in name.parts)
             ):
                 continue
             items.extend(paragraphs(name, _read(self._target(name))))
@@ -187,32 +259,10 @@ class Publisher:
 
     def publish(self, page: Page, *, preflight=False):
         """Returns the basename, changed flag and fingerprint of the published bytes."""
-        if (
-            page.kind not in {"synthesis", "concept", "subject", "topic"}
-            or page.origin not in {"stock", "derived"}
-            or not page.id.strip()
-            or not page.body.strip()
-            or re.fullmatch(
-                r"(?is)\s*(?:placeholder|todo|pending|tbd|loading|coming soon|no content)[ .…!]*",
-                page.body,
-            )
-            or not page.citations
-            or any(c.scope != self.scope for c in page.citations)
-        ):
-            raise Conflict("invalid reference")
-        stem = basename(self.scope, page)
+        stem, meta, text = _reference(self.scope, page)
         path = self.generated / (stem + ".md")
         if self.generated.resolve() != self.generated or path.is_symlink():
             raise Conflict("unsafe destination")
-        meta = {
-            "id": stem,
-            "title": page.title,
-            "kind": page.kind,
-            "origin": page.origin,
-            "tags": sorted(set(page.tags) | {"hindsight-generated"}),
-            "body_sha256": digest(page.body),
-            "citations": to_dict(page.citations),
-        }
         name = stem + ".json"
         old = self._load(name) or {}
         current = _read(path) if path.exists() else None
@@ -227,16 +277,10 @@ class Publisher:
             if before != old.get("installed"):
                 self._save(name, dict(old, installed=before))
             return stem, False, before
-        text = (
-            "---\n"
-            + "".join(f"{key}: {canonical(value)}\n" for key, value in meta.items())
-            + "---\n\n"
-            + page.body
-        )
         after = digest(text)
-        self._save(name, dict(signature=signature, installed=before, intent=after))
+        self._save(name, {"signature": signature, "installed": before, "intent": after})
         atomic_file(self.state, path, text, current)
-        self._save(name, dict(signature=signature, installed=after, intent=after))
+        self._save(name, {"signature": signature, "installed": after, "intent": after})
         return stem, True, after
 
     def _changes(self, group: EditGroup):
@@ -407,3 +451,12 @@ class Publisher:
             record = self._load(path.name)
             if record["state"] == "applied":
                 yield path.stem[5:], from_dict(EditGroup, record["group"])
+
+
+# These use the same descriptor-based delivery primitives and conflict type.
+from .chat_publication import publish_chats as publish_chats
+from .chat_publication import publish_library as publish_library
+from .chats import render_chats as render_chats
+from .updates import publish_updates as publish_updates
+from .updates import render_updates as render_updates
+from .updates import update_target as update_target

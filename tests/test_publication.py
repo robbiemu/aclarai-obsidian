@@ -1,13 +1,19 @@
 from dataclasses import replace
+
 import pytest
 from aclarai_contracts import Page, Ref, Scope
+
 from aclarai_obsidian import Conflict, Publisher, digest, paragraphs
 
 
-def test_managed_reference(tmp_path):
+@pytest.mark.parametrize(
+    "provider,marker",
+    [("hindsight", "hindsight-generated"), ("neo4j", "aclarai-generated")],
+)
+def test_managed_reference(tmp_path, provider, marker):
     vault = tmp_path / "scratch"
     vault.mkdir()
-    scope = Scope("hindsight", "study")
+    scope = Scope(provider, "study")
     record = Page(
         "a",
         "Trial",
@@ -23,7 +29,8 @@ def test_managed_reference(tmp_path):
     path = publisher.generated / (stem + ".md")
     content = path.read_text()
     assert digest(content) == sha and digest(record.body) in content
-    assert "original" in content and "hindsight-generated" in content
+    assert "original" in content and marker in content
+    assert content.count("-generated") == 1
     assert publisher.publish(replace(record, title="Renamed")) == (stem, False, sha)
     for body in ("", "pending", "TODO"):
         with pytest.raises(Conflict):
