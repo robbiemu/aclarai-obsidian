@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from aclarai_contracts import ChatDigest, ChatExcerpt
+from aclarai_contracts import ChatDigest, ChatExcerpt, Page
 
 from . import Conflict, digest
 
@@ -50,8 +50,10 @@ def _quote(chat: ChatDigest, excerpt: ChatExcerpt) -> str:
     )
 
 
-def render_chats(chats: tuple[ChatDigest, ...]) -> dict[str, bytes]:
-    """One index, one transcript and digest per chat, and shared topic pages."""
+def render_chats(
+    chats: tuple[ChatDigest, ...], *, library: tuple[Page, ...] = ()
+) -> dict[str, bytes]:
+    """Render the collection and validate optional synthesis links before publication."""
     if not chats or any(
         c.document.ref.scope != chats[0].document.ref.scope
         or c.document.ref.scope.provider != "chats"
@@ -134,5 +136,11 @@ def render_chats(chats: tuple[ChatDigest, ...]) -> dict[str, bytes]:
                 if following:
                     sections.extend(["*Later in this conversation*", *following])
             add(_topic(term), sections)
+    if library:
+        from .tiers import render_tiers
+
+        guides: list[str] = []
+        render_tiers(chats, library, pages, guides)
+        index[1:1] = guides
     add("Index.md", index)
     return pages

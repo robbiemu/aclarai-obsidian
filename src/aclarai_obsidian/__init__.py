@@ -178,7 +178,7 @@ def render(scope: Scope, page: Page) -> tuple[str, bytes]:
 
 
 class Publisher:
-    def __init__(self, vault, state, scope):
+    def __init__(self, vault, state, scope, *, private_references=False):
         self.vault = Path(vault).resolve(strict=True)
         self.state = Path(state).resolve()
         self.scope = scope
@@ -191,10 +191,13 @@ class Publisher:
         self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.vault.stat().st_dev != self.state.stat().st_dev:
             raise Conflict("stage and scratch vault must share one filesystem")
-        self.generated = self.vault / GENERATED
+        self.library = self.vault / GENERATED
+        self.generated = (
+            self.state / "references" if private_references else self.library
+        )
         if self.generated.is_symlink():
             raise Conflict("unsafe generated directory")
-        self.generated.mkdir(exist_ok=True)
+        self.generated.mkdir(mode=0o700, exist_ok=True)
         self.recover()
 
     def _target(self, name):
@@ -207,6 +210,7 @@ class Publisher:
             or not path.is_relative_to(self.vault)
             or any(os.path.lexists(parent / ".obsidian") for parent in path.parents)
             or path.is_relative_to(self.generated)
+            or path.is_relative_to(self.library)
             or not path.is_file()
             or path.stat().st_nlink != 1
         ):
@@ -217,8 +221,10 @@ class Publisher:
         items = []
         for p in sorted(self.vault.rglob("*.md")):
             name = p.relative_to(self.vault)
-            if p.is_relative_to(self.generated) or any(
-                s.startswith(".") for s in name.parts
+            if (
+                p.is_relative_to(self.generated)
+                or p.is_relative_to(self.library)
+                or any(s.startswith(".") for s in name.parts)
             ):
                 continue
             items.extend(paragraphs(name, _read(self._target(name))))
@@ -431,5 +437,6 @@ class Publisher:
 
 
 # These use the same descriptor-based delivery primitives and conflict type.
-from .chat_publication import publish_chats as publish_chats  # noqa: E402
-from .chats import render_chats as render_chats  # noqa: E402
+from .chat_publication import publish_chats as publish_chats
+from .chat_publication import publish_library as publish_library
+from .chats import render_chats as render_chats

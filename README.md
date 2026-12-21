@@ -4,15 +4,17 @@ This library renders [aclarai](https://github.com/robbiemu/aclarai) conversation
 
 ## Publish a chat collection
 
-The default client includes this package. To use the library directly on Python 3.11+, install from the extracted 0.4.0 kit in a fresh environment.
+The default client includes this package. To use the library directly on Python 3.11+, install from the extracted 0.4.1 kit in a fresh environment.
 
 ```sh
-python -m pip install --no-index --find-links ./wheels aclarai-obsidian==0.4.0
+python -m pip install --no-index --find-links ./wheels aclarai-obsidian==0.4.1
 ```
 
 `render_chats(digests)` returns a map from filenames to UTF-8 bytes. It creates an index, an attributed transcript and digest for each conversation, and pages for shared topics. Each excerpt links back to a turn. The renderer escapes markup and normalizes display whitespace. Keep originals separately for exact formatting.
 
-The host locks the workspace and checks the private preview before calling `publish_chats(vault, digests, state, dry_run=False)`. A first publish requires a new `aclarai/` subfolder. Later publication checks the receipt and file identities before swapping the entire intact folder. Previous output stays in private state. Extra files and user edits block updates. Keep your own pages outside the generated folder.
+For the full vault, the host passes the result of `aclarai_reasoning.synthesize_chats(digests)` as `library` to `render_chats(digests, library=pages)`. This adds summaries, concepts and subjects to the index and links numbered citations to transcript turns. The publisher checks identifiers, source revisions, offsets and internal links. It cannot verify the interpretation.
+
+The host locks the workspace and checks the private preview before calling `publish_chats(vault, digests, state, library=pages, dry_run=False)`. A first publish requires a new `aclarai/` subfolder. Later publication checks the receipt and file identities before swapping the entire intact folder. Previous output stays in private state. Extra files and user edits block updates. Keep your own pages outside the generated folder.
 
 Use physical paths on one local filesystem on macOS or Linux with private permissions, hard links and atomic directory swaps. Pause editors and sync while publishing. Repeat an interrupted command with the same workspace and destination. If ownership cannot be verified, preserve all copies and publish to a new destination.
 
@@ -26,7 +28,9 @@ sync the journal, which contains note backups and exact pending text.
 a hash of authority, origin and ID. Body changes and citations are tracked
 separately from titles. A conflicting manual change stops replacement.
 Publication assumes a verified inventory from the provider. Never pass unverified
-stock content. Automatic deletion is intentionally disabled.
+stock content. Automatic deletion of source checkpoints is intentionally disabled.
+
+In a new reader workspace the host selects `Publisher(..., private_references=True)` for those checkpoints. After reconciling the inventory it calls `publish_library(vault, pages, state)` to install the complete rendered set in the bound scratch directory under `Aclarai Generated/`. A receipt protects that directory from replacement after manual edits. Older workspaces keep their original scratch references and use a separate private preview. Delivery to a real vault has its own approval step.
 
 `review()` provides a unified diff and digest bound to the proposed group.
 `apply()` requires that digest plus a live verification callback. It journals
