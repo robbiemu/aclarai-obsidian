@@ -199,7 +199,7 @@ def test_cannot_accept_a_change_during_read(folder, monkeypatch):
     assert changed
 
 
-def test_unguarded_private_stage_is_checked_before_move(folder, monkeypatch):
+def test_updates_private_stage_is_checked_before_move(folder, monkeypatch):
     from aclarai_obsidian import chat_publication
 
     index, receipt, install = folder

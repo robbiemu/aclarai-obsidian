@@ -220,3 +220,22 @@ def test_tracked_chat_refresh_checks_receipt(setup, monkeypatch):
     with pytest.raises(Conflict):
         publish_chats(vault, original, state)
     assert index.read_bytes() == b"My notes"
+
+
+def test_chat_rechecks_staging_without_a_callback(setup, monkeypatch):
+    from aclarai_obsidian import delivery
+
+    vault, state = setup
+    prepare = chat_publication._prepare
+
+    def earlier_status(*args, **kwargs):
+        manifest = prepare(*args, **kwargs)
+        # Model a file marked after preparation, before it reaches the vault.
+        manifest["nodes"]["Index.md"][-1] -= 1
+        return manifest
+
+    monkeypatch.setattr(delivery, "_tracked", lambda info: True)
+    monkeypatch.setattr(chat_publication, "_prepare", earlier_status)
+    with pytest.raises(Conflict):
+        publish_chats(vault, (chat(),), state)
+    assert not (vault / "aclarai").exists()
