@@ -31,7 +31,7 @@ from .delivery import (
 _FOLDER = "aclarai"
 
 
-def _verify_copy(parent, name, record):
+def _verify_copy(parent, name, record, *, allow_tracking=False):
     if record is None:
         _require(
             not _exists(parent, name), "destination already exists without a receipt"
@@ -42,7 +42,7 @@ def _verify_copy(parent, name, record):
         "invalid generated file manifest",
     )
     try:
-        _verify(parent, name, [name], record)
+        _verify(parent, name, [name], record, allow_tracking=allow_tracking)
     except (OSError, Conflict) as exc:
         raise Conflict(
             "generated folder changed, keep your edits and publish to a new vault"
@@ -113,6 +113,7 @@ def _install(
     existing_only=False,
     refresh_only=False,
 ):
+    allow_tracking = prefix in {"chat", "updates"}
     files = {n: hashlib.sha256(data).hexdigest() for n, data in pages.items()}
     summary = {"pages": len(pages), "changed": False}
     if prefix == "chat":
@@ -165,10 +166,15 @@ def _install(
                     _require(
                         re.fullmatch(prefix + r"-set-[a-f0-9]{32}", record["stage"])
                     )
-                    _verify_copy(private, record["stage"], installed)
+                    _verify_copy(
+                        private,
+                        record["stage"],
+                        installed,
+                        allow_tracking=allow_tracking,
+                    )
                     installed = pending
         _require(not refresh_only or installed, "approved updates receipt is missing")
-        _verify_copy(root, folder, installed)
+        _verify_copy(root, folder, installed, allow_tracking=allow_tracking)
         if installed and installed["files"] == files:
             return {**summary, "action": "unchanged"}
         action = "refresh" if installed else "create"
@@ -187,21 +193,21 @@ def _install(
         save({"installed": installed, "pending": pending, "stage": stage})
         if before_swap is not None:
             before_swap()
-            _verify_copy(private, stage, pending)
+        _verify_copy(private, stage, pending)
         with ExitStack() as check:
             _require(_root(check, vault)[1][-1] == identity)
             _require(_root(check, state)[1] == state_ids)
-        _verify_copy(root, folder, installed)
+        _verify_copy(root, folder, installed, allow_tracking=allow_tracking)
         _move(private, stage, root, folder, exchange=installed is not None)
         if installed:
             try:
-                _verify_copy(private, stage, installed)
+                _verify_copy(private, stage, installed, allow_tracking=allow_tracking)
             except BaseException:
                 # A save raced the swap. Put that exact directory back.
                 _move(private, stage, root, folder, exchange=True)
                 raise
         os.fsync(root)
         os.fsync(private)
-        _verify_copy(root, folder, pending)
+        _verify_copy(root, folder, pending, allow_tracking=allow_tracking)
         save({"installed": pending})
         return {**summary, "action": action, "changed": True}

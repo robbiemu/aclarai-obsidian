@@ -129,7 +129,14 @@ def _write(folder, name, data):
         os.fsync(file.fileno())
 
 
-def _read(folder, name, expected=None):
+def _tracked(info):
+    # Python 3.11 and 3.12 lack the name for the Darwin UF_TRACKED flag.
+    return sys.platform == "darwin" and getattr(info, "st_flags", None) == getattr(
+        stat, "UF_TRACKED", 0x40
+    )
+
+
+def _read(folder, name, expected=None, *, allow_tracking=False):
     def fingerprint(info):
         _require(
             stat.S_ISREG(info.st_mode)
@@ -140,8 +147,19 @@ def _read(folder, name, expected=None):
         )
         return [*_identity(info), info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
-    before = fingerprint(os.stat(name, dir_fd=folder, follow_symlinks=False))
-    _require(expected is None or before == expected)
+    info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+    before = fingerprint(info)
+    if expected is not None and before != expected:
+        # iCloud can mark a published file as tracked after the directory move.
+        # Only a later ctime can differ. Keep both in-read comparisons strict.
+        # _verify also checks the original SHA-256 before accepting these bytes.
+        _require(
+            allow_tracking
+            and _tracked(info)
+            and before[:-1] == expected[:-1]
+            and type(expected[-1]) is int
+            and before[-1] > expected[-1]
+        )
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open(name, flags, dir_fd=folder), "rb") as file:
         _require(fingerprint(os.fstat(file.fileno())) == before)
@@ -163,7 +181,7 @@ def _move(src, old, dst, new, *, exchange=False):
         raise Conflict("exclusive directory move failed")
 
 
-def _verify(parent, name, suffix, manifest):
+def _verify(parent, name, suffix, manifest, *, allow_tracking=False):
     """Check the identity of each owned directory before enumerating it."""
     with ExitStack() as stack:
         names = [name, *suffix[1:]]
@@ -176,7 +194,12 @@ def _verify(parent, name, suffix, manifest):
                 set(os.listdir(parent)) == set(children), "delivery contents changed"
             )
         for filename, sha in manifest["files"].items():
-            data, _ = _read(parent, filename, manifest["nodes"][filename])
+            data, _ = _read(
+                parent,
+                filename,
+                manifest["nodes"][filename],
+                allow_tracking=allow_tracking,
+            )
             _require(hashlib.sha256(data).hexdigest() == sha)
 
 

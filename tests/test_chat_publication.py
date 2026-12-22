@@ -202,3 +202,21 @@ def test_a_last_moment_save_is_put_back(setup, monkeypatch):
     with pytest.raises(Conflict):
         publish_chats(vault, (chat("b"),), state)
     assert index.read_text() == "new independent edit"
+
+
+def test_tracked_chat_refresh_checks_receipt(setup, monkeypatch):
+    from aclarai_obsidian import delivery
+
+    vault, state = setup
+    original = (chat(),)
+    publish_chats(vault, original, state)
+    index = vault / "aclarai" / "Index.md"
+    index.chmod(0o400)
+    index.chmod(0o600)
+    monkeypatch.setattr(delivery, "_tracked", lambda info: True)
+    assert publish_chats(vault, original, state)["action"] == "unchanged"
+    assert publish_chats(vault, (chat("b"),), state)["action"] == "refresh"
+    index.write_bytes(b"My notes")
+    with pytest.raises(Conflict):
+        publish_chats(vault, original, state)
+    assert index.read_bytes() == b"My notes"
