@@ -1,5 +1,10 @@
 # aclarai-obsidian changelog
 
+## 0.5.1 · Refresh intact folders after macOS tracking
+
+- Recognize a later file status time on macOS when the only flag is `UF_TRACKED`. This lets a managed chat or Hindsight folder refresh after iCloud Drive marks files as tracked.
+- Keep existing receipts and require the same file identities, modification times, permissions and bytes. Private staging checks and one-time deliveries remain strict.
+
 ## 0.5.0 · A maintained Hindsight folder
 
 - Render an index and linked references in a separate `Aclarai Updates/` folder. Distinct filenames keep a previous one-time delivery addressable.

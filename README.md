@@ -4,10 +4,10 @@ This library renders [aclarai](https://github.com/robbiemu/aclarai) conversation
 
 ## Publish a chat collection
 
-The default client includes this package. To use the library directly on Python 3.11+, install from the extracted 0.5.0 kit in a fresh environment.
+The default client includes this package. To use the library directly on Python 3.11+, install from the extracted aclarai 0.6.1 kit in a fresh environment.
 
 ```sh
-python -m pip install --no-index --find-links ./wheels aclarai-obsidian==0.5.0
+python -m pip install --no-index --find-links ./wheels aclarai-obsidian==0.5.1
 ```
 
 `render_chats(digests)` returns a map from filenames to UTF-8 bytes. It creates an index, an attributed transcript and digest for each conversation, and pages for shared topics. Each excerpt links back to a turn. The renderer escapes markup and normalizes display whitespace. Keep originals separately for exact formatting.
@@ -50,6 +50,12 @@ The host's `sync` command previews a complete view, records approval for the sel
 The host supplies verified, consolidated pages to `render_updates(scope, pages)`. It checks source citations and allowed markup before rendering. `update_target(vault)` identifies the existing physical vault and its `.obsidian` directory. `publish_updates` defaults to a dry run. The host holds a lock, checks the approval and supplies a final verification callback. An unchanged set needs no swap. A missing receipt, manual edit, unexpected file or replaced folder blocks automatic refresh.
 
 Keep the private workspace and vault on one local filesystem. Pause competing writers. A verified empty selection leaves an index. Suspension replaces the intact managed set with a notice. Older copies remain private, including material later withdrawn at the source. Backups and other synchronized copies need their own retention policy.
+
+### When macOS marks a file as tracked
+
+After publication, iCloud Drive can mark a file as tracked without changing its contents. Earlier versions could then report an edit and stop the next refresh. With 0.5.1, try the same command again using the original workspace, vault and receipts.
+
+For the managed `aclarai/` and `Aclarai Updates/` folders, the check accepts a later status change time when the only macOS flag is `UF_TRACKED`. It still verifies each file’s identity, size, modification time, permissions and exact contents. Changes during a read still stop the operation. Keep the files downloaded locally. This check cannot prevent conflicts between devices or writers.
 
 ## Installing a reviewed Hindsight folder
 
